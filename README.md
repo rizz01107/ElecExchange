@@ -17,11 +17,11 @@ A full-stack web application for buying and selling used electronics, built with
 
 **1. Install dependency**
 ```bash
-pip install flask
+pip install -r elec_exchange_v2/requirements.txt
 ```
 **2. Run the app**
 ```Bash
-python app.py
+python elec_exchange_v2/app.py
 ```
 **3. Open in browser**
 ```bash
@@ -57,7 +57,7 @@ python app.py
 ```text
 elec_exchange_v2/
 ├── app.py                  # All routes and logic
-├── requirements.txt        # pip install flask
+├── requirements.txt        # pip install -r elec_exchange_v2/requirements.txt
 ├── database.db             # Auto-created SQLite DB
 ├── static/
 │   └── uploads/            # Product images
