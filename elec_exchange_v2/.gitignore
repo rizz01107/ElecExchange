@@ -1,0 +1,12 @@
+# Auto-created SQLite database and uploaded images
+database.db
+*.db
+static/uploads/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.DS_Store
