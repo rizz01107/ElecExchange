@@ -9,7 +9,8 @@ A full-stack web application for buying and selling used electronics, built with
 - **Backend:** Python 3.11 + Flask
 - **Database:** SQLite (auto-created on first run)
 - **Frontend:** HTML5, Bootstrap 5, JavaScript
-- **Auth:** Session-based with SHA-256 password hashing
+- **Auth:** Session-based with salted Werkzeug password hashing (legacy SHA-256 hashes are upgraded on login)
+- **Config:** Set `ELECEXCHANGE_SECRET_KEY` before deploying; the built-in fallback is for local development only
 
 ---
 

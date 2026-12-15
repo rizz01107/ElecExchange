@@ -1,11 +1,13 @@
 from flask import Flask, render_template, request, redirect, url_for, session, flash
-import sqlite3, os, hashlib, uuid, random, string
+import sqlite3, os, hashlib, hmac, secrets, string, uuid
+from werkzeug.security import generate_password_hash, check_password_hash
 from functools import wraps
 
 app = Flask(__name__)
-app.secret_key = 'elec_exchange_gcuf_2024'
+# Set ELECEXCHANGE_SECRET_KEY in production; the fallback is for local dev only.
+app.secret_key = os.environ.get('ELECEXCHANGE_SECRET_KEY', 'dev-only-change-me')
 
-DB            = os.path.join(os.path.dirname(__file__), 'database.db')
+DB            = os.environ.get('ELECEXCHANGE_DB', os.path.join(os.path.dirname(__file__), 'database.db'))
 UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), 'static', 'uploads')
 
 def get_db():
@@ -86,10 +88,20 @@ def init_db():
     conn.close()
 
 def hash_password(p):
-    return hashlib.sha256(p.encode()).hexdigest()
+    """Salted, slow password hash (Werkzeug scrypt by default)."""
+    return generate_password_hash(p)
+
+def verify_password(p, stored):
+    """Accept current salted hashes and legacy unsalted SHA-256 hashes."""
+    if stored.startswith(('scrypt:', 'pbkdf2:')):
+        return check_password_hash(stored, p)
+    return hmac.compare_digest(hashlib.sha256(p.encode()).hexdigest(), stored)
+
+def is_legacy_hash(stored):
+    return not stored.startswith(('scrypt:', 'pbkdf2:'))
 
 def gen_code():
-    return ''.join(random.choices(string.digits, k=6))
+    return ''.join(secrets.choice(string.digits) for _ in range(6))
 
 def login_required(f):
     @wraps(f)
@@ -176,8 +188,14 @@ def login():
         email = request.form['email'].strip()
         pwd   = request.form['password']
         db    = get_db()
-        user  = db.execute("SELECT * FROM users WHERE email=? AND password=?",
-                           (email, hash_password(pwd))).fetchone()
+        user  = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        if user and not verify_password(pwd, user['password']):
+            user = None
+        if user and is_legacy_hash(user['password']):
+            # Transparently upgrade legacy SHA-256 hashes on login.
+            db.execute("UPDATE users SET password=? WHERE id=?",
+                       (hash_password(pwd), user['id']))
+            db.commit()
         db.close()
         if user:
             if not user['is_verified']:
@@ -222,8 +240,16 @@ def product(pid):
                 db.commit()
                 msg_type,msg_text = 'success',f"Order placed successfully! Contact seller at: {p['seller_phone']}"
         elif action == 'review':
+            try:
+                rating = int(request.form.get('rating', 3))
+            except (TypeError, ValueError):
+                rating = 0
+            if not 1 <= rating <= 5:
+                msg_type,msg_text = 'danger','Rating must be between 1 and 5 stars.'
+                db.close()
+                return render_template('product.html', p=p, reviews=reviews, avg_rating=avg_rating, msg_type=msg_type, msg_text=msg_text)
             db.execute("INSERT INTO reviews (reviewer_id,product_id,rating,comment) VALUES (?,?,?,?)",
-                       (session['user_id'],pid,int(request.form.get('rating',3)),request.form.get('comment','').strip()))
+                       (session['user_id'],pid,rating,request.form.get('comment','').strip()))
             db.commit()
             reviews    = db.execute("SELECT r.*,u.name FROM reviews r JOIN users u ON r.reviewer_id=u.id WHERE r.product_id=? ORDER BY r.id DESC",(pid,)).fetchall()
             avg_row    = db.execute("SELECT AVG(rating) FROM reviews WHERE product_id=?",(pid,)).fetchone()
@@ -264,10 +290,17 @@ def add_product():
             if ext in ['jpg','jpeg','png','gif','webp']:
                 img = f"{uuid.uuid4().hex}.{ext}"
                 file.save(os.path.join(UPLOAD_FOLDER, img))
+        try:
+            price = float(request.form['price'])
+        except (TypeError, ValueError):
+            price = 0
+        if not request.form['title'].strip() or price <= 0:
+            flash('A title and a price above 0 are required!','danger')
+            return redirect(url_for('add_product'))
         db = get_db()
         db.execute("INSERT INTO products (user_id,title,description,price,category,condition_info,image) VALUES (?,?,?,?,?,?,?)",
                    (session['user_id'], request.form['title'].strip(), request.form['description'].strip(),
-                    float(request.form['price']), request.form['category'], request.form['condition_info'], img))
+                    price, request.form['category'], request.form['condition_info'], img))
         db.commit(); db.close()
         flash('Product listed successfully!','success')
         return redirect(url_for('index'))
@@ -283,7 +316,7 @@ def profile():
         name=request.form['name'].strip(); phone=request.form['phone'].strip()
         new_p=request.form.get('new_pass','').strip()
         if new_p:
-            if hash_password(request.form.get('cur_pass','')) != user['password']:
+            if not verify_password(request.form.get('cur_pass',''), user['password']):
                 flash('Current password is incorrect!','danger'); db.close()
                 return render_template('user/profile.html', user=user)
             db.execute("UPDATE users SET name=?,phone=?,password=? WHERE id=?",(name,phone,hash_password(new_p),session['user_id']))
@@ -388,4 +421,4 @@ if __name__ == '__main__':
     print("Open browser: http://127.0.0.1:5000")
     print("Admin: admin@elec.com / password")
     print("User:  ali@gmail.com  / password")
-    app.run(debug=True)
+    app.run(debug=os.environ.get('FLASK_DEBUG','false').lower() == 'true')

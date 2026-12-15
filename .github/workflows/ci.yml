@@ -1,12 +1,14 @@
 name: CI
 on: [push, pull_request]
 jobs:
-  compile:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Byte-compile sources
-        run: python -m compileall -q elec_exchange_v2/app.py
+      - name: Install dependencies
+        run: pip install flask pytest
+      - name: Run tests
+        run: python -m pytest -q
